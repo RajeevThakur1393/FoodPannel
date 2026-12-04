@@ -10,26 +10,10 @@
       "problemMatcher": []
     },
     {
-      "label": "Run Ziyka Flutter Web",
+      "label": "Run My Canteen Website and Portals",
       "type": "shell",
-      "command": "flutter run -d chrome",
-      "options": { "cwd": "${workspaceFolder}/flutter_app" },
-      "isBackground": true,
-      "problemMatcher": []
-    },
-    {
-      "label": "Run Ziyka Customer Web",
-      "type": "shell",
-      "command": "flutter run -d chrome --web-port=5000",
-      "options": { "cwd": "${workspaceFolder}/flutter_app" },
-      "isBackground": true,
-      "problemMatcher": []
-    },
-    {
-      "label": "Run Ziyka Admin and Provider Portal",
-      "type": "shell",
-      "command": "flutter run -d chrome -t lib/portal_app.dart --web-port=5001",
-      "options": { "cwd": "${workspaceFolder}/flutter_app" },
+      "command": "npm run dev -- --webpack --port 3002",
+      "options": { "cwd": "${workspaceFolder}/web_app" },
       "isBackground": true,
       "problemMatcher": []
     }

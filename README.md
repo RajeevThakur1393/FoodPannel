@@ -1,6 +1,6 @@
 ﻿# My Canteen Delivery
 
-A food delivery platform with a Next.js customer and admin website, an Express + MongoDB REST API, and a Flutter mobile app.
+A food delivery platform with a Next.js customer and admin website and an Express + MongoDB REST API. The Flutter mobile client is maintained separately from this deployment repository.
 
 ## Features
 - User signup and login with JWT
@@ -90,12 +90,10 @@ The customer website and partner/admin portal read their API base URL from `NEXT
 
 Configure the backend with the host-provided `PORT`, a persistent MongoDB `MONGO_URI`, and a unique, strong `JWT_SECRET`. Do not deploy with the development secret or rely on demo data for production.
 
+### Hostinger Node.js app
+
+Use the reduced deployment archive with Node.js `22.x`. Its root `package.json` provides `npm run build` and `npm start`; the archive excludes Flutter, `.env` files, and `node_modules`. Upload and extract it into `domains/justinchutki.com/public_html/mycanteen`, then configure it from Hostinger's Node.js application page. Set `MONGO_URI`, `JWT_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in the application environment; Hostinger supplies `PORT`. The website and API share one app, so the production API path is `/api`.
+
 ## Flutter mobile app
 
-```powershell
-cd flutter_app
-flutter pub get
-flutter run
-```
-
-For Android, use `10.0.2.2:3000` instead of `localhost:3000` when configuring the API base URL.
+The Flutter customer and partner apps are kept in a separate `MyCanteenFlutter` project folder and are not included in this server/website repository. Open that folder as a separate VS Code project to develop or run the mobile apps.

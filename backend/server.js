@@ -16,12 +16,20 @@ const app = express();
 app.use(cors()); app.use(express.json({ limit: '5mb' })); app.use(morgan('dev'));
 app.use('/uploads',express.static(path.join(__dirname,'uploads'),{maxAge:'7d',immutable:true}));
 const PORT = process.env.PORT || 3000;
-const JWT_SECRET = process.env.JWT_SECRET || 'ziyka-dev-secret';
+const isProduction = process.env.NODE_ENV === 'production';
+const JWT_SECRET = process.env.JWT_SECRET || (isProduction ? '' : 'ziyka-dev-secret');
+const ADMIN_EMAIL = isProduction ? (process.env.ADMIN_EMAIL || '').trim().toLowerCase() : 'admin@ziyka.com';
+const ADMIN_PASSWORD = isProduction ? (process.env.ADMIN_PASSWORD || '') : 'admin123';
+if (isProduction && (!process.env.MONGO_URI || JWT_SECRET.length < 32 || new Set(JWT_SECRET).size < 12 || !ADMIN_EMAIL || ADMIN_PASSWORD.length < 12 || ADMIN_PASSWORD === 'admin123')) {
+  console.error('Production requires MONGO_URI, a strong JWT_SECRET of at least 32 characters, ADMIN_EMAIL, and an ADMIN_PASSWORD of at least 12 characters.');
+  process.exit(1);
+}
+const adminPasswordHash = bcrypt.hashSync(ADMIN_PASSWORD, 10);
 let dbReady = false;
 
-mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/ziyka')
-  .then(async () => { dbReady = true; if (await Restaurant.countDocuments() === 0) await Restaurant.insertMany(restaurants); console.log('MongoDB connected'); })
-  .catch(() => console.log('MongoDB unavailable â€” using demo in-memory data'));
+const mongoReady = mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/ziyka')
+  .then(async () => { if (await Restaurant.countDocuments() === 0) await Restaurant.insertMany(restaurants); dbReady = true; console.log('MongoDB connected'); return true; })
+  .catch(async () => { if (isProduction) { console.error('MongoDB connection failed; the production API will not start.'); await mongoose.disconnect().catch(() => {}); return false; } console.log('MongoDB unavailable — using demo in-memory data'); return false; });
 
 const users = [{ id:'u1', name:'Demo User', email:'demo@ziyka.com', password:bcrypt.hashSync('123456', 8), phone:'9876543210', addresses:[{label:'Home',line1:'MG Road, Bengaluru',city:'Bengaluru',pincode:'560001'}] }];
 let memoryOrders = [];
@@ -124,7 +132,7 @@ const memoryAddresses = new Map([[ 'u1', [{id:'a1',label:'Home',line1:'MG Road, 
 const memoryFavorites = new Set();
 const coupons = {ZIYKAWELCOME:{title:'Welcome offer',discountPercent:20,maxDiscount:150,minOrder:299},FREESHIP:{title:'Free delivery',freeDelivery:true,minOrder:199},SAVE100:{title:'Flat â‚¹100 off',flat:100,minOrder:499}};
 let platformSettings={platformName:'My Canteen',supportEmail:'support@mycanteen.in',commission:20,taxPercent:5,platformFee:5,minOrder:99,deliveryFee:29,freeDeliveryAbove:299,acceptingOrders:true};
-const providerAccounts={r1:{email:'provider@ziyka.com',passwordHash:bcrypt.hashSync('provider123',8)}};
+const providerAccounts=isProduction?{}:{r1:{email:'provider@ziyka.com',passwordHash:bcrypt.hashSync('provider123',8)}};
 const reviews = [];
 const demoStorePath=path.join(__dirname,'.data','store.json');
 function loadDemoStore(){
@@ -157,6 +165,7 @@ async function attachGuestOrdersToAccount(user){
 }
 function menuCategories(menu=[]){return [...new Set(menu.map(item=>String(item.category||'').trim()).filter(Boolean))];}
 loadDemoStore();
+if(isProduction){for(const [id,account] of Object.entries(providerAccounts))if(String(account.email).toLowerCase()==='provider@ziyka.com')delete providerAccounts[id];}
 
 app.get('/api/user/addresses',auth,(req,res)=>res.json(memoryAddresses.get(req.user.id)||[]));
 app.post('/api/user/addresses',auth,(req,res)=>{const {label,line1,city,pincode,isDefault}=req.body;if(!line1||!city||!pincode)return res.status(400).json({message:'Address details are required'});const list=memoryAddresses.get(req.user.id)||[];if(isDefault)list.forEach(a=>a.isDefault=false);const address={id:`a${Date.now()}`,label:label||'Other',line1,city,pincode,isDefault:Boolean(isDefault)};list.push(address);memoryAddresses.set(req.user.id,list);saveDemoStore();res.status(201).json(address);});
@@ -197,12 +206,12 @@ app.post('/api/uploads/menu',portalAuth,async(req,res)=>{
   const extension=mime==='image/jpeg'?'jpg':mime.split('/')[1];
   const filename=`${crypto.randomUUID()}.${extension}`;
   const directory=path.join(__dirname,'uploads','menu');
-  try{await fs.promises.mkdir(directory,{recursive:true});await fs.promises.writeFile(path.join(directory,filename),buffer);res.status(201).json({url:`${req.protocol}://${req.get('host')}/uploads/menu/${filename}`});}
+  try{await fs.promises.mkdir(directory,{recursive:true});await fs.promises.writeFile(path.join(directory,filename),buffer);const origin=process.env.PUBLIC_API_ORIGIN||(isProduction?'':`${req.protocol}://${req.get('host')}`);res.status(201).json({url:`${origin}/uploads/menu/${filename}`});}
   catch(error){console.error('Menu image upload failed:',error);res.status(500).json({message:'Could not save the menu image'});}
 });
 app.post('/api/portal/login', async(req,res)=>{
   const {email,password,role='admin'}=req.body;
-  if(role==='admin'&&email==='admin@ziyka.com'&&password==='admin123'){
+  if(role==='admin'&&typeof email==='string'&&typeof password==='string'&&email.trim().toLowerCase()===ADMIN_EMAIL&&await bcrypt.compare(password,adminPasswordHash)){
     const token=jwt.sign({id:'admin-1',name:'My Canteen Admin',role},JWT_SECRET,{expiresIn:'7d'});
     return res.json({token,user:{name:'My Canteen Admin',email,role}});
   }
@@ -298,4 +307,9 @@ app.put('/api/provider/menu/:restaurantId', portalAuth, async(req,res)=>{
 });
 app.patch('/api/provider/orders/:id/status', portalAuth, async(req,res)=>{const status=req.body.status;if(!status)return res.status(400).json({message:'Status required'});const filter={id:req.params.id,...(req.user.role==='provider'?{restaurantId:req.user.restaurantId}:{})};if(dbReady){const order=await Order.findOneAndUpdate(filter,{status},{new:true}).lean();if(!order)return res.status(404).json({message:'Order not found'});return res.json(order);}const order=memoryOrders.find(o=>o.id===req.params.id&&(req.user.role!=='provider'||o.restaurantId===req.user.restaurantId));if(!order)return res.status(404).json({message:'Order not found'});order.status=status;saveDemoStore();res.json(order);});
 
-app.listen(PORT,()=>console.log(`My Canteen API running on http://localhost:${PORT}`));
+function listen(){app.listen(PORT,()=>console.log(`My Canteen API running on port ${PORT}`));}
+if(require.main===module){
+  if(isProduction)mongoReady.then(ready=>{if(ready)listen();else process.exitCode=1;});
+  else listen();
+}
+module.exports={app,mongoReady,mongoose,isProduction};

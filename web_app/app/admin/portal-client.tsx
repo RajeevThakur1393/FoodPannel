@@ -5,6 +5,7 @@ import type { FormEvent, ReactNode } from "react";
 import orderDetailsStyles from "./order-details.module.css";
 
 const API = process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "/api" : "http://localhost:3000/api");
+const DEMO_LOGIN_ENABLED = process.env.NODE_ENV !== "production";
 type Role = "admin" | "provider";
 type MenuItem = { id: string; name: string; description: string; price: number; veg: boolean; available?: boolean; image?: string; category?: string; subcategory?: string; active?:boolean };
 type Restaurant = { id: string; name: string; cuisine: string[]; categories?:string[]; categoryImages?:Record<string,string>; rating: number; deliveryTime: string; costForTwo: number; offer?: string; image?: string; distance?: string; menu: MenuItem[]; isOpen?: boolean; providerEmail?: string; providerPassword?: string; latitude?: number | string | null; longitude?: number | string | null; deliveryRadiusKm?: number | string | null };
@@ -115,8 +116,8 @@ function Icon({ name }: { name: string }) {
 export default function AdminPortal() {
   const [role, setRole] = useState<Role>("admin");
   const [token, setToken] = useState("");
-  const [email, setEmail] = useState("admin@ziyka.com");
-  const [password, setPassword] = useState("admin123");
+  const [email, setEmail] = useState(DEMO_LOGIN_ENABLED ? "admin@ziyka.com" : "");
+  const [password, setPassword] = useState(DEMO_LOGIN_ENABLED ? "admin123" : "");
   const [tab, setTab] = useState<Tab>("Overview");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -181,7 +182,7 @@ export default function AdminPortal() {
 
   useEffect(() => { if (token) void refresh(); }, [token, refresh]);
   useEffect(() => { if(role!=="provider"||!token)return;const timer=window.setInterval(()=>void refresh(),10000);return()=>window.clearInterval(timer); }, [role,token,refresh]);
-  useEffect(() => { if (role === "provider") { setEmail("provider@ziyka.com"); setPassword("provider123"); } else { setEmail("admin@ziyka.com"); setPassword("admin123"); } }, [role]);
+  useEffect(() => { if (!DEMO_LOGIN_ENABLED) { setEmail(""); setPassword(""); } else if (role === "provider") { setEmail("provider@ziyka.com"); setPassword("provider123"); } else { setEmail("admin@ziyka.com"); setPassword("admin123"); } }, [role]);
   useEffect(() => { if (restaurants.length && !partnerRestaurant) setPartnerRestaurant(restaurants[0].id); }, [restaurants, partnerRestaurant]);
   useEffect(() => {
     if (role !== "provider" || !partnerRestaurant || !token) return;
@@ -376,7 +377,7 @@ export default function AdminPortal() {
     catch (e) { setError(e instanceof Error ? e.message : "Could not save settings"); }
   }
 
-  if (!token) return <main className="admin-login-page"><div className="login-art"><a href="/" className="admin-brand"><span className="admin-brand-mark">M</span> my<span>canteen</span></a><div className="login-art-copy"><span className="admin-eyebrow">THE CONTROL ROOM</span><h1>Good food<br/>runs on <em>great teams.</em></h1><p>Run your restaurants, menus and orders from one clear workspace.</p><div className="login-benefits"><span>✓ &nbsp;Real-time operations</span><span>✓ &nbsp;One place for every outlet</span><span>✓ &nbsp;Built for growing food brands</span></div></div><span className="login-art-bottom">MY CANTEEN · PARTNER NETWORK</span></div><section className="login-panel"><div className="login-mobile-brand"><span className="admin-brand-mark">M</span> My Canteen</div><div className="login-form-wrap"><span className="admin-eyebrow">WELCOME BACK</span><h2>Sign in to your portal</h2><p className="login-helper">Choose how you want to manage your business.</p><div className="role-switch"><button className={role === "admin" ? "active" : ""} onClick={() => setRole("admin")}>Platform admin</button><button className={role === "provider" ? "active" : ""} onClick={() => setRole("provider")}>Restaurant partner</button></div><form onSubmit={login}><label>Email address<input type="email" value={email} onChange={e => setEmail(e.target.value)} required autoComplete="username"/></label><label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete="current-password"/></label>{error && <div className="admin-error">{error}</div>}<button className="admin-primary login-submit" disabled={busy}>{busy ? "Signing in…" : "Continue to dashboard"}<span>→</span></button></form><div className="demo-note"><span>DEMO ACCESS</span><b>{role === "admin" ? "admin@ziyka.com · admin123" : "provider@ziyka.com · provider123"}</b></div><a className="back-store" href="/">← Back to My Canteen</a></div><small className="login-legal">Secure operations portal · My Canteen</small></section></main>;
+  if (!token) return <main className="admin-login-page"><div className="login-art"><a href="/" className="admin-brand"><span className="admin-brand-mark">M</span> my<span>canteen</span></a><div className="login-art-copy"><span className="admin-eyebrow">THE CONTROL ROOM</span><h1>Good food<br/>runs on <em>great teams.</em></h1><p>Run your restaurants, menus and orders from one clear workspace.</p><div className="login-benefits"><span>✓ &nbsp;Real-time operations</span><span>✓ &nbsp;One place for every outlet</span><span>✓ &nbsp;Built for growing food brands</span></div></div><span className="login-art-bottom">MY CANTEEN · PARTNER NETWORK</span></div><section className="login-panel"><div className="login-mobile-brand"><span className="admin-brand-mark">M</span> My Canteen</div><div className="login-form-wrap"><span className="admin-eyebrow">WELCOME BACK</span><h2>Sign in to your portal</h2><p className="login-helper">Choose how you want to manage your business.</p><div className="role-switch"><button className={role === "admin" ? "active" : ""} onClick={() => setRole("admin")}>Platform admin</button><button className={role === "provider" ? "active" : ""} onClick={() => setRole("provider")}>Restaurant partner</button></div><form onSubmit={login}><label>Email address<input type="email" value={email} onChange={e => setEmail(e.target.value)} required autoComplete="username"/></label><label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete="current-password"/></label>{error && <div className="admin-error">{error}</div>}<button className="admin-primary login-submit" disabled={busy}>{busy ? "Signing in…" : "Continue to dashboard"}<span>→</span></button></form>{DEMO_LOGIN_ENABLED && <div className="demo-note"><span>DEMO ACCESS</span><b>{role === "admin" ? "admin@ziyka.com · admin123" : "provider@ziyka.com · provider123"}</b></div>}<a className="back-store" href="/">← Back to My Canteen</a></div><small className="login-legal">Secure operations portal · My Canteen</small></section></main>;
 
   const tabs = role === "admin" ? adminTabs : partnerTabs;
   return <main className="admin-shell">
