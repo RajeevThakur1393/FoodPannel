@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "engines": { "node": "22.x" },
   "scripts": {
-    "build": "next build web_app",
+    "build": "next build web_app --webpack",
     "start": "node server.cjs"
   },
   "dependencies": {
