@@ -1,0 +1,221 @@
+.orderDetailsTrigger {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.viewOrderDetails {
+  color: #e95a2a;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.orderDetailsTrigger:hover .viewOrderDetails {
+  text-decoration: underline;
+}
+
+.dialog {
+  width: min(540px, 96vw);
+}
+
+.addressCard {
+  padding: 15px;
+  border: 1px solid #f1dfd5;
+  border-radius: 9px;
+  background: #fffaf7;
+}
+
+.cardHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.addressIcon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 8px;
+  background: #ffede4;
+  color: #e95a2a;
+  font-size: 21px;
+}
+
+.cardHeading div {
+  display: grid;
+  gap: 3px;
+}
+
+.cardHeading b {
+  color: #38342f;
+  font-size: 12px;
+}
+
+.cardHeading small,
+.customerName {
+  color: #8b857d;
+  font-size: 10px;
+}
+
+.addressText {
+  margin: 13px 0 6px;
+  color: #38342f;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.customerName {
+  margin: 0 0 6px;
+}
+
+.phoneLink {
+  display: inline-block;
+  margin: 0 0 7px;
+  color: #565149;
+  font-size: 10px;
+  text-decoration: none;
+}
+
+.mapLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 9px;
+  padding-top: 10px;
+  border-top: 1px solid #f0e2d9;
+  color: #d84f26;
+  font-size: 10px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.mapLink:hover {
+  text-decoration: underline;
+}
+
+.infoGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-top: 11px;
+}
+
+.infoCard {
+  display: grid;
+  gap: 5px;
+  padding: 11px 12px;
+  border: 1px solid #efede8;
+  border-radius: 8px;
+}
+
+.infoCard small {
+  color: #969088;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .7px;
+}
+
+.infoCard b {
+  color: #403c36;
+  font-size: 10px;
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 17px 0 7px;
+  color: #393630;
+  font-size: 11px;
+}
+
+.sectionHeading span {
+  color: #8d877f;
+  font-size: 9px;
+}
+
+.itemList {
+  max-height: 190px;
+  overflow: auto;
+  border-top: 1px solid #efede8;
+}
+
+.itemRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 1px;
+  border-bottom: 1px solid #f1efeb;
+}
+
+.itemRow div {
+  display: grid;
+  gap: 4px;
+}
+
+.itemRow b {
+  color: #403c36;
+  font-size: 10px;
+}
+
+.itemRow small {
+  color: #969088;
+  font-size: 9px;
+}
+
+.itemRow strong {
+  color: #403c36;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.bill {
+  padding-top: 9px;
+}
+
+.bill p,
+.total {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 6px 0;
+  color: #777169;
+  font-size: 10px;
+}
+
+.bill p b {
+  color: #4a453e;
+}
+
+.total {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #eae7e1;
+  color: #302d28;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.total strong {
+  font-size: 14px;
+}
+
+@media (max-width: 430px) {
+  .addressCard {
+    padding: 12px;
+  }
+
+  .infoGrid {
+    grid-template-columns: 1fr;
+  }
+}

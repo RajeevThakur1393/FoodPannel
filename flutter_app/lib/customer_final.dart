@@ -1,5 +1,5 @@
 ﻿import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
 const String apiBase = 'http://localhost:3000/api';
@@ -252,7 +252,7 @@ class RestaurantCard extends StatelessWidget {
             child: Image.network(
               restaurant['image'] ?? '',
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(
+              errorBuilder: (_, _, _) => Container(
                 color: Colors.orange.shade50,
                 child: const Icon(Icons.restaurant, size: 64, color: Color(0xFFFF5A00)),
               ),

@@ -1,5 +1,5 @@
 ﻿import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
 const apiBase = 'http://localhost:3000/api';
@@ -257,7 +257,7 @@ class RestaurantCard extends StatelessWidget {
           Navigator.push(context, MaterialPageRoute(builder: (_) => RestaurantPage(restaurant)));
         },
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(height: 170, width: double.infinity, child: Image.network(restaurant['image'] ?? '', fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: Colors.orange.shade50, child: const Icon(Icons.restaurant, size: 64, color: Color(0xFFFF5A00))))),
+          SizedBox(height: 170, width: double.infinity, child: Image.network(restaurant['image'] ?? '', fit: BoxFit.cover, errorBuilder: (_, _, _) => Container(color: Colors.orange.shade50, child: const Icon(Icons.restaurant, size: 64, color: Color(0xFFFF5A00))))),
           Expanded(child: Padding(padding: const EdgeInsets.all(12), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(restaurant['name'], style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)), const SizedBox(height: 3), Text((restaurant['cuisine'] as List).join(', '), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.black54, fontSize: 12))])),
             Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4), decoration: BoxDecoration(color: Colors.green, borderRadius: BorderRadius.circular(10)), child: Text('â˜… ${restaurant['rating']}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),

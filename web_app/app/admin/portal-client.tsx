@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import orderDetailsStyles from "./order-details.module.css";
 
-const API = "http://localhost:3000/api";
+const API = process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "/api" : "http://localhost:3000/api");
 type Role = "admin" | "provider";
 type MenuItem = { id: string; name: string; description: string; price: number; veg: boolean; available?: boolean; image?: string; category?: string; subcategory?: string; active?:boolean };
-type Restaurant = { id: string; name: string; cuisine: string[]; categories?:string[]; rating: number; deliveryTime: string; costForTwo: number; offer?: string; image?: string; distance?: string; menu: MenuItem[]; isOpen?: boolean; providerEmail?: string; providerPassword?: string };
-type Order = { id: string; restaurantId?: string; restaurantName: string; items: (MenuItem & {quantity?:number})[]; subtotal?:number; taxAmount?:number; platformFee?:number; deliveryFee?:number; couponDiscount?:number; commissionAmount?:number; settlementAmount?:number; paymentMethod?:string; paymentStatus?:string; customer?:{name?:string;phone?:string}; total: number; status: string; createdAt: string; userId?: string; address?: { line1?: string; city?: string } };
+type Restaurant = { id: string; name: string; cuisine: string[]; categories?:string[]; categoryImages?:Record<string,string>; rating: number; deliveryTime: string; costForTwo: number; offer?: string; image?: string; distance?: string; menu: MenuItem[]; isOpen?: boolean; providerEmail?: string; providerPassword?: string; latitude?: number | string | null; longitude?: number | string | null; deliveryRadiusKm?: number | string | null };
+type Order = { id: string; restaurantId?: string; restaurantName: string; items: (MenuItem & {quantity?:number})[]; subtotal?:number; taxAmount?:number; platformFee?:number; deliveryFee?:number; couponDiscount?:number; commissionAmount?:number; settlementAmount?:number; paymentMethod?:string; paymentStatus?:string; customer?:{name?:string;phone?:string;email?:string}; total: number; status: string; createdAt: string; userId?: string; address?: { label?:string; line1?: string; city?: string; pincode?:string; latitude?:number|string|null; longitude?:number|string|null } };
 type Coupon = { code: string; title: string; discountPercent?: number; flat?: number; maxDiscount?: number; minOrder?: number; freeDelivery?: boolean };
 type User = { id: string; name: string; email: string; phone?: string; status?: string };
 type Tab = "Overview" | "Orders" | "Restaurants" | "Customers" | "Promotions" | "Settings" | "Partner overview" | "Partner orders" | "Menu";
@@ -15,7 +16,7 @@ type Tab = "Overview" | "Orders" | "Restaurants" | "Customers" | "Promotions" | 
 const adminTabs: Tab[] = ["Overview", "Orders", "Restaurants", "Customers", "Promotions", "Settings"];
 const partnerTabs: Tab[] = ["Partner overview", "Partner orders", "Menu"];
 const statusOptions = ["Confirmed", "Preparing", "Out for delivery", "Delivered", "Cancelled"];
-const emptyRestaurant = (): Restaurant => ({ id: "", name: "", cuisine: [], rating: 4.5, deliveryTime: "25-30 min", costForTwo: 400, offer: "", image: "", distance: "2 km", menu: [] });
+const emptyRestaurant = (): Restaurant => ({ id: "", name: "", cuisine: [], rating: 4.5, deliveryTime: "25-30 min", costForTwo: 400, offer: "", image: "", distance: "2 km", menu: [], categoryImages: {} });
 const menuHeadingNames = ["Burgers","Wraps","Fries","Singles","Shake","Shakes","Mocktail","Mocktails","Salad","Salads","Pastas","Pasta","Sandwiches","Sandwich","Maggi","Hot Coffee","Coffee","Beverages","Starters","Main Course","Desserts","Pizza","Biryani","Rolls","Momos","Combos","Vada Pav"];
 const newMenuItemId=()=>`m${Date.now()}_${Math.random().toString(36).slice(2,10)}`;
 
@@ -127,11 +128,18 @@ export default function AdminPortal() {
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [settings, setSettings] = useState({ platformName: "My Canteen", supportEmail: "support@mycanteen.in", commission: 20, taxPercent: 5, platformFee: 5, minOrder: 99, deliveryFee: 29, freeDeliveryAbove: 299, acceptingOrders: true });
   const [restaurantEditor, setRestaurantEditor] = useState<Restaurant | null>(null);
+  const [restaurantFormError, setRestaurantFormError] = useState("");
+  const [locatingRestaurant, setLocatingRestaurant] = useState(false);
+  const [categoryImageUploading, setCategoryImageUploading] = useState("");
   const [couponEditor, setCouponEditor] = useState(false);
   const [couponDraft, setCouponDraft] = useState<Coupon>({ code: "", title: "", discountPercent: 10, maxDiscount: 100, minOrder: 299, freeDelivery: false });
   const [query, setQuery] = useState("");
   const [partnerRestaurant, setPartnerRestaurant] = useState("");
   const [partnerMenu, setPartnerMenu] = useState<MenuItem[]>([]);
+  const [partnerCategoryImages, setPartnerCategoryImages] = useState<Record<string, string>>({});
+  const [partnerMenuLoading, setPartnerMenuLoading] = useState(false);
+  const [partnerMenuSaving, setPartnerMenuSaving] = useState(false);
+  const [partnerMenuSaveError, setPartnerMenuSaveError] = useState("");
   const [menuDraft, setMenuDraft] = useState<MenuItem | null>(null);
   const [imageUploading, setImageUploading] = useState(false);
   const [ocrDrafts,setOcrDrafts]=useState<MenuItem[]|null>(null);
@@ -177,10 +185,27 @@ export default function AdminPortal() {
   useEffect(() => { if (restaurants.length && !partnerRestaurant) setPartnerRestaurant(restaurants[0].id); }, [restaurants, partnerRestaurant]);
   useEffect(() => {
     if (role !== "provider" || !partnerRestaurant || !token) return;
-    request(`/provider/menu/${partnerRestaurant}`).then(setPartnerMenu).catch(e => setError(e.message));
+    let active=true;
+    setPartnerMenuLoading(true);
+    async function loadPartnerMenu(){
+      try{
+        const data=await request(`/provider/menu/${partnerRestaurant}`);
+        const menu=Array.isArray(data)?data:data.menu;
+        const restaurant=Array.isArray(data)||!menu?.length?await request(`/restaurants/${partnerRestaurant}`):null;
+        if(!active)return;
+        setPartnerMenu(menu?.length?menu:restaurant?.menu||[]);
+        const responseImages=!Array.isArray(data)&&data.categoryImages&&Object.keys(data.categoryImages).length?data.categoryImages:null;
+        setPartnerCategoryImages(responseImages||restaurant?.categoryImages||{});
+      }catch(e){if(active)setError(e instanceof Error?e.message:"Could not load your menu");}
+      finally{if(active)setPartnerMenuLoading(false);}
+    }
+    void loadPartnerMenu();
+    return()=>{active=false;};
   }, [partnerRestaurant, request, role, token]);
 
   const filteredRestaurants = useMemo(() => restaurants.filter(r => `${r.name} ${r.cuisine.join(" ")}`.toLowerCase().includes(query.toLowerCase())), [restaurants, query]);
+  const restaurantMenuCategories = [...new Set((restaurantEditor?.menu || []).map(item => item.category?.trim()).filter((category): category is string => Boolean(category)))];
+  const partnerMenuCategories = [...new Set(partnerMenu.map(item => item.category?.trim()).filter((category): category is string => Boolean(category)))];
   const filteredOrders = useMemo(() => orders.filter(o => `${o.id} ${o.restaurantName} ${o.status}`.toLowerCase().includes(query.toLowerCase())), [orders, query]);
   const maxDailyRevenue=Math.max(1,...stats.revenueByDay.map(day=>day.value));
 
@@ -194,20 +219,40 @@ export default function AdminPortal() {
   function signOut() { setToken(""); setTab(role === "admin" ? "Overview" : "Partner overview"); setNotice(""); }
   function toast(message: string) { setNotice(message); window.setTimeout(() => setNotice(""), 3500); }
 
+  function useRestaurantLocation() {
+    if (!navigator.geolocation) { setRestaurantFormError("Location is not available in this browser. Enter the coordinates manually."); return; }
+    const editingId = restaurantEditor?.id;
+    setRestaurantFormError("");
+    setLocatingRestaurant(true);
+    navigator.geolocation.getCurrentPosition(position => {
+      setRestaurantEditor(current => current && current.id === editingId ? {...current, latitude: position.coords.latitude.toFixed(6), longitude: position.coords.longitude.toFixed(6)} : current);
+      setLocatingRestaurant(false);
+    }, () => {
+      setRestaurantFormError("Could not get your location. Allow location access or enter the coordinates manually.");
+      setLocatingRestaurant(false);
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }
+
   async function saveRestaurant(event: FormEvent) {
     event.preventDefault(); if (!restaurantEditor) return;
+    setRestaurantFormError("");
     setBusy(true);
     const { _id, __v, providerEmail, providerPassword, ...fields } = restaurantEditor as Restaurant & { _id?: string; __v?: number };
-    if(!restaurantEditor.id&&(!providerEmail||!providerPassword)){setBusy(false);setError("Every new restaurant needs a partner email and password.");return;}
-    if(providerPassword&&providerPassword.length<6){setBusy(false);setError("Partner password must be at least 6 characters.");return;}
-    const payload = { ...fields, cuisine: Array.isArray(restaurantEditor.cuisine) ? restaurantEditor.cuisine : String(restaurantEditor.cuisine).split(",").map(s => s.trim()).filter(Boolean) };
+    if(!restaurantEditor.id&&(!providerEmail||!providerPassword)){setBusy(false);setRestaurantFormError("Every new restaurant needs a partner email and password.");return;}
+    if(providerPassword&&providerPassword.length<6){setBusy(false);setRestaurantFormError("Partner password must be at least 6 characters.");return;}
+    const values = [restaurantEditor.latitude, restaurantEditor.longitude, restaurantEditor.deliveryRadiusKm];
+    const present = values.map(value => value !== null && value !== undefined && value !== "");
+    if (present.some(Boolean) && !present.every(Boolean)) { setBusy(false); setRestaurantFormError("Enter latitude, longitude and delivery radius together, or leave all three blank."); return; }
+    const [latitude, longitude, deliveryRadiusKm] = present.every(Boolean) ? values.map(Number) : [null, null, null];
+    if (latitude !== null && longitude !== null && deliveryRadiusKm !== null && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180 || !Number.isFinite(deliveryRadiusKm) || deliveryRadiusKm <= 0)) { setBusy(false); setRestaurantFormError("Enter valid coordinates and a delivery radius greater than zero."); return; }
+    const payload = { ...fields, latitude, longitude, deliveryRadiusKm, cuisine: Array.isArray(restaurantEditor.cuisine) ? restaurantEditor.cuisine : String(restaurantEditor.cuisine).split(",").map(s => s.trim()).filter(Boolean) };
     try {
       const saved = restaurantEditor.id ? await request(`/admin/restaurants/${restaurantEditor.id}`, { method: "PUT", body: JSON.stringify(payload) }) : await request("/admin/restaurants", { method: "POST", body: JSON.stringify(payload) });
       const restaurantId=restaurantEditor.id||saved.id;
       if(!restaurantEditor.id)setRestaurantEditor(current=>current?{...current,id:restaurantId}:current);
       if(providerEmail)await request(`/admin/providers/${restaurantId}`,{method:"PUT",body:JSON.stringify({email:providerEmail,password:providerPassword||undefined})});
       setRestaurantEditor(null); toast("Restaurant saved successfully"); await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not save restaurant"); }
+    } catch (e) { setRestaurantFormError(e instanceof Error ? e.message : "Could not save restaurant"); }
     finally { setBusy(false); }
   }
 
@@ -240,8 +285,11 @@ export default function AdminPortal() {
   }
 
   async function savePartnerMenu() {
-    try { await request(`/provider/menu/${partnerRestaurant}`, { method: "PUT", body: JSON.stringify({ menu: partnerMenu }) }); toast("Menu changes saved"); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not save menu"); }
+    setPartnerMenuSaving(true);
+    setPartnerMenuSaveError("");
+    try { await request(`/provider/menu/${partnerRestaurant}`, { method: "PUT", body: JSON.stringify({ menu: partnerMenu, categoryImages: partnerCategoryImages }) }); toast("Menu changes saved successfully"); }
+    catch (e) { setPartnerMenuSaveError(e instanceof Error ? e.message : "Could not save menu"); }
+    finally { setPartnerMenuSaving(false); }
   }
 
   async function uploadMenuImage(file:File){
@@ -249,6 +297,39 @@ export default function AdminPortal() {
     try{const image=await compressMenuImage(file);const uploaded=await request("/uploads/menu",{method:"POST",body:JSON.stringify({image})});setMenuDraft(current=>current?{...current,image:uploaded.url}:current);toast("Dish photo uploaded");}
     catch(e){setError(e instanceof Error?e.message:"Could not upload the dish photo");}
     finally{setImageUploading(false);}
+  }
+
+  async function uploadCategoryImage(category:string,file:File,target:"restaurant"|"partner"){
+    setCategoryImageUploading(category);
+    if(target==="restaurant")setRestaurantFormError("");
+    else setError("");
+    try{
+      const image=await compressMenuImage(file);
+      const uploaded=await request("/uploads/menu",{method:"POST",body:JSON.stringify({image})});
+      if(target==="restaurant")setRestaurantEditor(current=>current?{...current,categoryImages:{...(current.categoryImages||{}),[category]:uploaded.url}}:current);
+      else setPartnerCategoryImages(current=>({...current,[category]:uploaded.url}));
+      toast("Category photo uploaded");
+    }catch(e){
+      const message=e instanceof Error?e.message:"Could not upload the category photo";
+      if(target==="restaurant")setRestaurantFormError(message);
+      else setError(message);
+    }
+    finally{setCategoryImageUploading("");}
+  }
+
+  function removeCategoryImage(category:string){
+    if(!restaurantEditor)return;
+    const categoryImages={...(restaurantEditor.categoryImages||{})};
+    delete categoryImages[category];
+    setRestaurantEditor({...restaurantEditor,categoryImages});
+  }
+
+  function removePartnerCategoryImage(category:string){
+    setPartnerCategoryImages(current=>{
+      const categoryImages={...current};
+      delete categoryImages[category];
+      return categoryImages;
+    });
   }
 
   async function scanMenuPhoto(file:File,target:"partner"|"restaurant"){
@@ -302,7 +383,7 @@ export default function AdminPortal() {
     <input ref={partnerOcrInput} className="hidden-file-input" type="file" accept="image/*" onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void scanMenuPhoto(file,"partner");}}/>
     <input ref={restaurantOcrInput} className="hidden-file-input" type="file" accept="image/*" onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void scanMenuPhoto(file,"restaurant");}}/>
     <aside className="admin-sidebar"><a href="/" className="admin-brand sidebar-brand"><span className="admin-brand-mark">M</span><span>my<span>canteen</span><small>CONTROL CENTRE</small></span></a><div className="sidebar-label">WORKSPACE</div><nav>{tabs.map(item => <button key={item} className={tab === item ? "selected" : ""} onClick={() => { setTab(item); setQuery(""); }}><Icon name={item === "Partner orders" ? "Orders" : item}/><span>{item}</span>{item === "Orders" && orders.length > 0 && <i>{orders.length}</i>}</button>)}</nav><div className="sidebar-bottom"><div className="signed-user"><span className="user-avatar">{role === "admin" ? "A" : "P"}</span><div><b>{role === "admin" ? "Platform admin" : "Restaurant partner"}</b><small>{email}</small></div></div><button className="sign-out" onClick={signOut}>Sign out <span>↗</span></button><a href="/" className="store-link">← View customer website</a></div></aside>
-    <section className="admin-main"><header className="admin-topbar"><div className="breadcrumb">My Canteen <span>/</span> <b>{tab}</b></div><div className="topbar-actions"><span className="service-status"><i/> All systems operational</span><button className="icon-button" onClick={() => void refresh()} title="Refresh data">↻</button><button className="top-avatar">{role === "admin" ? "A" : "P"}</button></div></header><div className="admin-content"><div className="page-heading"><div><span className="admin-eyebrow">{role === "admin" ? "PLATFORM MANAGEMENT" : "RESTAURANT OPERATIONS"}</span><h1>{tab}</h1><p>{tab === "Overview" ? "A live snapshot of how your food business is doing." : tab === "Partner overview" ? "Your restaurant's live orders, sales and payout summary." : tab === "Restaurants" ? "Manage restaurant listings, opening details and menus." : tab === "Menu" ? "Keep your menu accurate, appealing and up to date." : tab === "Orders" || tab === "Partner orders" ? "Track every order from kitchen to customer." : tab === "Promotions" ? "Create offers that bring customers back." : tab === "Customers" ? "Know your customers and keep service personal." : "Set the rules that keep your marketplace running."}</p></div>{tab === "Restaurants" && role === "admin" && <button className="admin-primary" onClick={() => setRestaurantEditor(emptyRestaurant())}><span>＋</span> Add restaurant</button>}{tab === "Promotions" && <button className="admin-primary" onClick={() => setCouponEditor(true)}><span>＋</span> Create offer</button>}</div>
+    <section className="admin-main"><header className="admin-topbar"><div className="breadcrumb">My Canteen <span>/</span> <b>{tab}</b></div><div className="topbar-actions"><span className="service-status"><i/> All systems operational</span><button className="icon-button" onClick={() => void refresh()} title="Refresh data">↻</button><button className="top-avatar">{role === "admin" ? "A" : "P"}</button></div></header><div className="admin-content"><div className="page-heading"><div><span className="admin-eyebrow">{role === "admin" ? "PLATFORM MANAGEMENT" : "RESTAURANT OPERATIONS"}</span><h1>{tab}</h1><p>{tab === "Overview" ? "A live snapshot of how your food business is doing." : tab === "Partner overview" ? "Your restaurant's live orders, sales and payout summary." : tab === "Restaurants" ? "Manage restaurant listings, opening details and menus." : tab === "Menu" ? "Keep your menu accurate, appealing and up to date." : tab === "Orders" || tab === "Partner orders" ? "Track every order from kitchen to customer." : tab === "Promotions" ? "Create offers that bring customers back." : tab === "Customers" ? "Know your customers and keep service personal." : "Set the rules that keep your marketplace running."}</p></div>{tab === "Restaurants" && role === "admin" && <button className="admin-primary" onClick={() => { setRestaurantFormError(""); setRestaurantEditor(emptyRestaurant()); }}><span>＋</span> Add restaurant</button>}{tab === "Promotions" && <button className="admin-primary" onClick={() => setCouponEditor(true)}><span>＋</span> Create offer</button>}</div>
       {notice && <div className="admin-toast"><span>✓</span>{notice}<button onClick={() => setNotice("")}>×</button></div>}{error && <div className="admin-error admin-banner">{error}<button onClick={() => setError("")}>×</button></div>}
 
       {tab === "Overview" && <>
@@ -315,7 +396,7 @@ export default function AdminPortal() {
 
       {(tab === "Orders" || tab === "Partner orders") && <section className="panel table-panel"><div className="panel-heading-row"><PanelTitle title="Order management" hint={`${orders.length} order records`}/><SearchBox value={query} onChange={setQuery} placeholder="Search order or restaurant"/></div><OrderTable orders={filteredOrders} onStatus={saveOrderStatus}/></section>}
 
-      {tab === "Restaurants" && <section className="panel table-panel"><div className="panel-heading-row"><PanelTitle title="Your restaurants" hint={`${restaurants.length} locations on the platform`}/><SearchBox value={query} onChange={setQuery} placeholder="Search restaurants"/></div><div className="restaurant-admin-list">{filteredRestaurants.map(r => <article className="restaurant-admin-card" key={r.id}><div className="restaurant-thumb" style={r.image ? {backgroundImage:`url(${r.image})`} : undefined}><span>{r.name.slice(0,1)}</span></div><div className="restaurant-admin-info"><div className="restaurant-name-line"><h3>{r.name}</h3><span className={`open-pill ${r.isOpen === false ? "closed" : ""}`}><i/>{r.isOpen === false ? "Closed" : "Open"}</span></div><p>{r.cuisine.join(" · ")}</p><small>★ {r.rating} <i/> {r.deliveryTime} <i/> ₹{r.costForTwo} for two</small></div><div className="restaurant-actions"><button className="secondary-button" onClick={() => setRestaurantEditor({...r, cuisine: [...r.cuisine], menu: [...(r.menu || [])]})}>Edit details &amp; menu</button><button className="secondary-button store-toggle" onClick={() => void toggleRestaurant(r)}>{r.isOpen === false ? "Open store" : "Close store"}</button><button className="danger-icon" title="Delete restaurant" onClick={() => void deleteRestaurant(r)}>×</button></div></article>)}{filteredRestaurants.length === 0 && <Empty title="No restaurants found" detail="Try another search or add your first restaurant."/>}</div></section>}
+      {tab === "Restaurants" && <section className="panel table-panel"><div className="panel-heading-row"><PanelTitle title="Your restaurants" hint={`${restaurants.length} locations on the platform`}/><SearchBox value={query} onChange={setQuery} placeholder="Search restaurants"/></div><div className="restaurant-admin-list">{filteredRestaurants.map(r => <article className="restaurant-admin-card" key={r.id}><div className="restaurant-thumb" style={r.image ? {backgroundImage:`url(${r.image})`} : undefined}><span>{r.name.slice(0,1)}</span></div><div className="restaurant-admin-info"><div className="restaurant-name-line"><h3>{r.name}</h3><span className={`open-pill ${r.isOpen === false ? "closed" : ""}`}><i/>{r.isOpen === false ? "Closed" : "Open"}</span></div><p>{r.cuisine.join(" · ")}</p><small>★ {r.rating} <i/> {r.deliveryTime} <i/> ₹{r.costForTwo} for two</small></div><div className="restaurant-actions"><button className="secondary-button" onClick={() => { setRestaurantFormError(""); setRestaurantEditor({...r, cuisine: [...r.cuisine], menu: [...(r.menu || [])]}); }}>Edit details &amp; menu</button><button className="secondary-button store-toggle" onClick={() => void toggleRestaurant(r)}>{r.isOpen === false ? "Open store" : "Close store"}</button><button className="danger-icon" title="Delete restaurant" onClick={() => void deleteRestaurant(r)}>×</button></div></article>)}{filteredRestaurants.length === 0 && <Empty title="No restaurants found" detail="Try another search or add your first restaurant."/>}</div></section>}
 
       {tab === "Customers" && <section className="panel table-panel"><div className="panel-heading-row"><PanelTitle title="Customer directory" hint={`${users.length} registered accounts`}/><SearchBox value={query} onChange={setQuery} placeholder="Search customers"/></div><div className="data-table-wrap"><table className="data-table"><thead><tr><th>CUSTOMER</th><th>CONTACT</th><th>ORDERS</th><th>ACCOUNT</th><th/></tr></thead><tbody>{users.filter(u => `${u.name} ${u.email} ${u.phone}`.toLowerCase().includes(query.toLowerCase())).map(u => <tr key={u.id}><td><div className="table-person"><span className="person-avatar">{u.name?.slice(0,1).toUpperCase()}</span><span><b>{u.name}</b><small>Joined customer</small></span></div></td><td><span>{u.email}</span><small className="cell-sub">{u.phone || "Phone not provided"}</small></td><td>{orders.filter(o => o.userId === u.id).length}</td><td><span className={`account-pill ${(u.status || "Active") === "Active" ? "active" : "paused"}`}><i/>{u.status || "Active"}</span></td><td><button className="secondary-button small-action" onClick={() => request(`/admin/users/${u.id}/status`, { method: "PATCH", body: JSON.stringify({ status: u.status === "Suspended" ? "Active" : "Suspended" }) }).then(refresh).then(() => toast("Customer account updated")).catch(e => setError(e.message))}>{u.status === "Suspended" ? "Reactivate" : "Suspend"}</button></td></tr>)}</tbody></table></div>{users.length === 0 && <Empty title="No customers yet" detail="New customer accounts will appear here."/>}</section>}
 
@@ -323,10 +404,136 @@ export default function AdminPortal() {
 
       {tab === "Settings" && <form className="settings-layout" onSubmit={saveSettings}><section className="panel settings-panel"><PanelTitle title="Marketplace settings" hint="Configure the customer experience and delivery rules"/><div className="settings-fields"><Field label="Marketplace name"><input value={settings.platformName} onChange={e => setSettings({...settings, platformName:e.target.value})}/></Field><Field label="Customer support email"><input type="email" value={settings.supportEmail} onChange={e => setSettings({...settings, supportEmail:e.target.value})}/></Field><Field label="Restaurant commission (%)"><input type="number" min="0" max="100" value={settings.commission} onChange={e => setSettings({...settings, commission:Number(e.target.value)})}/></Field><Field label="Customer tax / GST (%)"><input type="number" min="0" max="100" step="0.1" value={settings.taxPercent} onChange={e => setSettings({...settings,taxPercent:Number(e.target.value)})}/></Field><Field label="Platform charge per vendor order (₹)"><input type="number" min="0" value={settings.platformFee} onChange={e => setSettings({...settings,platformFee:Number(e.target.value)})}/></Field><Field label="Minimum order (₹)"><input type="number" min="0" value={settings.minOrder} onChange={e => setSettings({...settings, minOrder:Number(e.target.value)})}/></Field><Field label="Delivery fee (₹)"><input type="number" min="0" value={settings.deliveryFee} onChange={e => setSettings({...settings, deliveryFee:Number(e.target.value)})}/></Field><Field label="Free delivery above (₹)"><input type="number" min="0" value={settings.freeDeliveryAbove} onChange={e => setSettings({...settings, freeDeliveryAbove:Number(e.target.value)})}/></Field></div><div className="settings-toggle"><div><b>Accepting orders</b><small>Customers can place new orders on the platform</small></div><button type="button" className={`toggle ${settings.acceptingOrders ? "on" : ""}`} onClick={() => setSettings({...settings, acceptingOrders:!settings.acceptingOrders})}><i/></button></div><button className="admin-primary settings-save">Save settings <span>→</span></button></section><aside className="panel settings-note"><span className="settings-note-icon">✦</span><h3>Transparent fees, healthy marketplace.</h3><p>Commission is deducted from the restaurant payout. Tax, platform fee and delivery fee are shown clearly to customers before COD checkout.</p><div><span>Platform health</span><b><i/> Operational</b></div></aside></form>}
 
-      {tab === "Menu" && <><section className="menu-toolbar panel"><div><PanelTitle title="Menu catalogue" hint="Changes sync to your live restaurant listing"/></div><label className="restaurant-select">Restaurant<select value={partnerRestaurant} onChange={e => setPartnerRestaurant(e.target.value)}>{restaurants.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label></section><section className="panel menu-admin-panel"><div className="panel-heading-row"><div><h2 className="menu-section-heading">Menu items <span>{partnerMenu.length}</span></h2><p className="section-hint">Manage dishes, photos, pricing and availability.</p></div><div className="menu-header-actions"><button className="secondary-button import-menu-button" onClick={()=>partnerOcrInput.current?.click()}>Import menu photo</button><button className="admin-primary" onClick={() => setMenuDraft({id:`m${Date.now()}`,name:"",description:"",price:0,veg:true,available:true,category:partnerMenu[0]?.category||""})}>＋ Add menu item</button></div></div><div className="menu-admin-list">{partnerMenu.map((m,i) => <article key={m.id} className="menu-admin-row">{m.image?<img className="menu-row-thumb" src={m.image} alt=""/>:<span className={`food-type ${m.veg ? "veg-type" : "nonveg-type"}`}>●</span>}<div className="menu-admin-info"><b>{m.name}</b><p>{m.category?`${m.category}${m.subcategory?` · ${m.subcategory}`:""} · `:""}{m.description || "No description added"}</p></div><strong>₹{m.price}</strong><span className={`availability ${m.available === false ? "unavailable" : ""}`}><i/>{m.available === false ? "Unavailable" : "Available"}</span><button className="secondary-button small-action" onClick={() => setMenuDraft({...m, _index:i} as MenuItem & {_index:number})}>Edit</button><button className="danger-icon" onClick={() => setPartnerMenu(partnerMenu.filter((_,j) => j !== i))}>×</button></article>)}{partnerMenu.length === 0 && <Empty title="Your menu is empty" detail="Import a menu photo or add your first dish."/>}</div><div className="menu-save-row"><span>Remember to save after making changes.</span><button className="admin-primary" onClick={() => void savePartnerMenu()}>Save menu changes</button></div></section></>}
+      {tab === "Menu" && (
+        <>
+          <section className="menu-toolbar panel">
+            <div><PanelTitle title="Menu catalogue" hint="Changes sync to your live restaurant listing"/></div>
+            <label className="restaurant-select">Restaurant<select value={partnerRestaurant} onChange={e => setPartnerRestaurant(e.target.value)}>{restaurants.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+          </section>
+          <section className="panel menu-admin-panel">
+            <div className="panel-heading-row">
+              <div><h2 className="menu-section-heading">Menu items <span>{partnerMenu.length}</span></h2><p className="section-hint">Manage dishes, photos, pricing and availability.</p></div>
+              <div className="menu-header-actions">
+                <button className="secondary-button import-menu-button" onClick={()=>partnerOcrInput.current?.click()}>Import menu photo</button>
+                <button className="admin-primary" onClick={() => setMenuDraft({id:`m${Date.now()}`,name:"",description:"",price:0,veg:true,available:true,category:partnerMenu[0]?.category||""})}>＋ Add menu item</button>
+              </div>
+            </div>
+            <section className="category-photo-section partner-category-photo-section" aria-label="Menu category photos">
+              <div className="category-photo-heading"><h3>Category photos</h3><p>Upload or change the photo customers see for each category. Save changes below to publish.</p></div>
+              {partnerMenuLoading ? <p className="category-photo-empty">Loading categories…</p> : partnerMenuCategories.length > 0 ? (
+                <div className="category-photo-grid">
+                  {partnerMenuCategories.map((category,index) => {
+                    const image=partnerCategoryImages[category];
+                    const fallbackImage=partnerMenu.find(item=>item.category?.trim()===category&&item.image)?.image;
+                    const inputId=`partner-category-photo-${index}`;
+                    return (
+                      <article className="category-photo-card" key={category}>
+                        <div className="category-photo-preview">{image||fallbackImage?<img src={image||fallbackImage} alt={`${category} category`}/>:<span>＋</span>}</div>
+                        <div className="category-photo-details">
+                          <b>{category}</b>
+                          <input id={inputId} className="hidden-file-input" type="file" accept="image/jpeg,image/png,image/webp" disabled={Boolean(categoryImageUploading)} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void uploadCategoryImage(category,file,"partner");}}/>
+                          <div className="category-photo-actions">
+                            <label htmlFor={inputId} className={`secondary-button ${categoryImageUploading?"disabled":""}`}>{categoryImageUploading===category?"Uploading…":image?"Change photo":"Upload photo"}</label>
+                            {image&&<button type="button" className="category-photo-reset" disabled={Boolean(categoryImageUploading)} onClick={()=>removePartnerCategoryImage(category)}>Use automatic image</button>}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : <p className="category-photo-empty">Add a dish with a category to set category photos.</p>}
+            </section>
+            <div className="menu-admin-list">
+              {partnerMenuLoading ? <p className="no-menu-yet">Loading your menu…</p> : partnerMenu.map((m,i) => <article key={m.id} className="menu-admin-row">{m.image?<img className="menu-row-thumb" src={m.image} alt=""/>:<span className={`food-type ${m.veg ? "veg-type" : "nonveg-type"}`}>●</span>}<div className="menu-admin-info"><b>{m.name}</b><p>{m.category?`${m.category}${m.subcategory?` · ${m.subcategory}`:""} · `:""}{m.description || "No description added"}</p></div><strong>₹{m.price}</strong><span className={`availability ${m.available === false ? "unavailable" : ""}`}><i/>{m.available === false ? "Unavailable" : "Available"}</span><button className="secondary-button small-action" onClick={() => setMenuDraft({...m, _index:i} as MenuItem & {_index:number})}>Edit</button><button className="danger-icon" onClick={() => setPartnerMenu(partnerMenu.filter((_,j) => j !== i))}>×</button></article>)}
+              {!partnerMenuLoading && partnerMenu.length === 0 && <Empty title="Your menu is empty" detail="Import a menu photo or add your first dish."/>}
+            </div>
+            <div className="menu-save-row">
+              <div className="menu-save-copy"><span>Remember to save after making changes.</span>{partnerMenuSaveError&&<small className="menu-save-error" role="alert">{partnerMenuSaveError}</small>}</div>
+              <button className="admin-primary" disabled={Boolean(categoryImageUploading)||partnerMenuSaving} onClick={() => void savePartnerMenu()}>{partnerMenuSaving?"Saving…":categoryImageUploading?"Uploading photo…":"Save menu changes"}</button>
+            </div>
+          </section>
+        </>
+      )}
     </div></section>
 
-    {restaurantEditor && <div className="admin-modal-backdrop" onMouseDown={e => e.target === e.currentTarget && setRestaurantEditor(null)}><form className="admin-modal restaurant-modal" onSubmit={saveRestaurant}><div className="modal-heading"><div><span className="admin-eyebrow">RESTAURANT PROFILE</span><h2>{restaurantEditor.id ? "Edit restaurant" : "Add a restaurant"}</h2><p>Set up the listing customers will see.</p></div><button type="button" className="modal-close" onClick={() => setRestaurantEditor(null)}>×</button></div><div className="restaurant-form-grid"><Field label="Restaurant name"><input required placeholder="e.g. The Curry House" value={restaurantEditor.name} onChange={e => setRestaurantEditor({...restaurantEditor,name:e.target.value})}/></Field><Field label="Cuisine (comma separated)"><input required placeholder="Indian, Biryani, Chinese" value={restaurantEditor.cuisine.join(", ")} onChange={e => setRestaurantEditor({...restaurantEditor,cuisine:e.target.value.split(",").map(s=>s.trim())})}/></Field><Field label="Delivery time"><input placeholder="25-30 min" value={restaurantEditor.deliveryTime} onChange={e => setRestaurantEditor({...restaurantEditor,deliveryTime:e.target.value})}/></Field><Field label="Cost for two (₹)"><input type="number" min="0" value={restaurantEditor.costForTwo} onChange={e => setRestaurantEditor({...restaurantEditor,costForTwo:Number(e.target.value)})}/></Field><Field label="Rating"><input type="number" min="0" max="5" step="0.1" value={restaurantEditor.rating} onChange={e => setRestaurantEditor({...restaurantEditor,rating:Number(e.target.value)})}/></Field><Field label="Distance"><input placeholder="2 km" value={restaurantEditor.distance || ""} onChange={e => setRestaurantEditor({...restaurantEditor,distance:e.target.value})}/></Field><Field label="Offer badge"><input placeholder="20% off" value={restaurantEditor.offer || ""} onChange={e => setRestaurantEditor({...restaurantEditor,offer:e.target.value})}/></Field><Field label="Cover image URL"><input placeholder="https://…" value={restaurantEditor.image || ""} onChange={e => setRestaurantEditor({...restaurantEditor,image:e.target.value})}/></Field><Field label="Partner login email"><input type="email" placeholder="owner@restaurant.in" value={restaurantEditor.providerEmail || ""} onChange={e => setRestaurantEditor({...restaurantEditor,providerEmail:e.target.value})}/></Field><Field label={restaurantEditor.id ? "Reset partner password (optional)" : "Partner password"}><input type="password" autoComplete="new-password" placeholder={restaurantEditor.id ? "Leave blank to keep current" : "At least 6 characters"} value={restaurantEditor.providerPassword || ""} onChange={e => setRestaurantEditor({...restaurantEditor,providerPassword:e.target.value})}/></Field></div><label className="restaurant-open-switch"><input type="checkbox" checked={restaurantEditor.isOpen !== false} onChange={e => setRestaurantEditor({...restaurantEditor,isOpen:e.target.checked})}/><span><b>Accepting orders</b><small>Customers can order from this restaurant</small></span></label><div className="editor-menu-heading"><div><h3>Menu items <span>{restaurantEditor.menu.length}</span></h3><p>Import your board photo or add and verify dishes by hand.</p></div><div className="menu-header-actions"><button type="button" className="secondary-button import-menu-button" onClick={()=>restaurantOcrInput.current?.click()}>Import menu photo</button><button type="button" className="secondary-button" onClick={() => setMenuDraft({id:`m${Date.now()}`,name:"",description:"",price:0,veg:true,available:true,category:restaurantEditor.menu[0]?.category||"",_editor:"restaurant"} as MenuItem & {_editor:string})}>＋ Add dish</button></div></div><div className="editor-menu-list">{restaurantEditor.menu.map((m,i) => <div key={m.id} className="editor-menu-row">{m.image?<img className="menu-row-thumb" src={m.image} alt=""/>:<span className={`food-type ${m.veg ? "veg-type" : "nonveg-type"}`}>●</span>}<div><b>{m.name}</b><small>{m.category?`${m.category}${m.subcategory?` · ${m.subcategory}`:""} · `:""}{m.description}</small></div><strong>₹{m.price}</strong><button type="button" className="secondary-button small-action" onClick={() => setMenuDraft({...m,_index:i,_editor:"restaurant"} as MenuItem & {_index:number;_editor:string})}>Edit</button><button type="button" className="danger-icon" onClick={() => setRestaurantEditor({...restaurantEditor,menu:restaurantEditor.menu.filter((_,j)=>j!==i)})}>×</button></div>)}{restaurantEditor.menu.length === 0 && <p className="no-menu-yet">No dishes added yet. Add your first menu item above.</p>}</div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setRestaurantEditor(null)}>Cancel</button><button className="admin-primary" disabled={busy}>{busy ? "Saving…" : "Save restaurant"}</button></div></form></div>}
+    {restaurantEditor && (
+      <div className="admin-modal-backdrop" onMouseDown={e => e.target === e.currentTarget && !categoryImageUploading && setRestaurantEditor(null)}>
+        <form className="admin-modal restaurant-modal" onSubmit={saveRestaurant}>
+          <div className="modal-heading">
+            <div><span className="admin-eyebrow">RESTAURANT PROFILE</span><h2>{restaurantEditor.id ? "Edit restaurant" : "Add a restaurant"}</h2><p>Set up the listing customers will see.</p></div>
+            <button type="button" className="modal-close" disabled={Boolean(categoryImageUploading)} onClick={() => setRestaurantEditor(null)}>×</button>
+          </div>
+          <div className="restaurant-form-grid">
+            <Field label="Restaurant name"><input required placeholder="e.g. The Curry House" value={restaurantEditor.name} onChange={e => setRestaurantEditor({...restaurantEditor,name:e.target.value})}/></Field>
+            <Field label="Cuisine (comma separated)"><input required placeholder="Indian, Biryani, Chinese" value={restaurantEditor.cuisine.join(", ")} onChange={e => setRestaurantEditor({...restaurantEditor,cuisine:e.target.value.split(",").map(s=>s.trim())})}/></Field>
+            <Field label="Delivery time"><input placeholder="25-30 min" value={restaurantEditor.deliveryTime} onChange={e => setRestaurantEditor({...restaurantEditor,deliveryTime:e.target.value})}/></Field>
+            <Field label="Cost for two (₹)"><input type="number" min="0" value={restaurantEditor.costForTwo} onChange={e => setRestaurantEditor({...restaurantEditor,costForTwo:Number(e.target.value)})}/></Field>
+            <Field label="Rating"><input type="number" min="0" max="5" step="0.1" value={restaurantEditor.rating} onChange={e => setRestaurantEditor({...restaurantEditor,rating:Number(e.target.value)})}/></Field>
+            <Field label="Distance"><input placeholder="2 km" value={restaurantEditor.distance || ""} onChange={e => setRestaurantEditor({...restaurantEditor,distance:e.target.value})}/></Field>
+            <Field label="Offer badge"><input placeholder="20% off" value={restaurantEditor.offer || ""} onChange={e => setRestaurantEditor({...restaurantEditor,offer:e.target.value})}/></Field>
+            <Field label="Cover image URL"><input placeholder="https://…" value={restaurantEditor.image || ""} onChange={e => setRestaurantEditor({...restaurantEditor,image:e.target.value})}/></Field>
+            <Field label="Partner login email"><input type="email" placeholder="owner@restaurant.in" value={restaurantEditor.providerEmail || ""} onChange={e => setRestaurantEditor({...restaurantEditor,providerEmail:e.target.value})}/></Field>
+            <Field label={restaurantEditor.id ? "Reset partner password (optional)" : "Partner password"}><input type="password" autoComplete="new-password" placeholder={restaurantEditor.id ? "Leave blank to keep current" : "At least 6 characters"} value={restaurantEditor.providerPassword || ""} onChange={e => setRestaurantEditor({...restaurantEditor,providerPassword:e.target.value})}/></Field>
+          </div>
+          <section aria-label="Delivery area">
+            <div className="editor-menu-heading">
+              <div><h3>Delivery area</h3><p>Enter the canteen location and maximum straight-line delivery distance in kilometres.</p></div>
+              <button type="button" className="secondary-button" onClick={useRestaurantLocation} disabled={locatingRestaurant}>{locatingRestaurant ? "Finding location…" : "Use current location"}</button>
+            </div>
+            <p className="section-hint">Use current location only when you are at the canteen. Leave all three fields blank if its location is not set yet; delivery range will not be enforced.</p>
+            <div className="restaurant-form-grid" style={{marginTop:12}}>
+              <Field label="Canteen latitude"><input type="number" min="-90" max="90" step="any" placeholder="e.g. 30.7333" value={restaurantEditor.latitude ?? ""} onChange={e => setRestaurantEditor({...restaurantEditor,latitude:e.target.value})}/></Field>
+              <Field label="Canteen longitude"><input type="number" min="-180" max="180" step="any" placeholder="e.g. 76.7794" value={restaurantEditor.longitude ?? ""} onChange={e => setRestaurantEditor({...restaurantEditor,longitude:e.target.value})}/></Field>
+              <Field label="Delivery radius (km)"><input type="number" min="0" step="any" placeholder="e.g. 5" value={restaurantEditor.deliveryRadiusKm ?? ""} onChange={e => setRestaurantEditor({...restaurantEditor,deliveryRadiusKm:e.target.value})}/></Field>
+            </div>
+          </section>
+          <label className="restaurant-open-switch">
+            <input type="checkbox" checked={restaurantEditor.isOpen !== false} onChange={e => setRestaurantEditor({...restaurantEditor,isOpen:e.target.checked})}/>
+            <span><b>Accepting orders</b><small>Customers can order from this restaurant</small></span>
+          </label>
+          <div className="editor-menu-heading">
+            <div><h3>Menu items <span>{restaurantEditor.menu.length}</span></h3><p>Import your board photo or add and verify dishes by hand.</p></div>
+            <div className="menu-header-actions">
+              <button type="button" className="secondary-button import-menu-button" onClick={()=>restaurantOcrInput.current?.click()}>Import menu photo</button>
+              <button type="button" className="secondary-button" onClick={() => setMenuDraft({id:`m${Date.now()}`,name:"",description:"",price:0,veg:true,available:true,category:restaurantEditor.menu[0]?.category||"",_editor:"restaurant"} as MenuItem & {_editor:string})}>＋ Add dish</button>
+            </div>
+          </div>
+          <div className="editor-menu-list">
+            {restaurantEditor.menu.map((m,i) => <div key={m.id} className="editor-menu-row">{m.image?<img className="menu-row-thumb" src={m.image} alt=""/>:<span className={`food-type ${m.veg ? "veg-type" : "nonveg-type"}`}>●</span>}<div><b>{m.name}</b><small>{m.category?`${m.category}${m.subcategory?` · ${m.subcategory}`:""} · `:""}{m.description}</small></div><strong>₹{m.price}</strong><button type="button" className="secondary-button small-action" onClick={() => setMenuDraft({...m,_index:i,_editor:"restaurant"} as MenuItem & {_index:number;_editor:string})}>Edit</button><button type="button" className="danger-icon" onClick={() => setRestaurantEditor({...restaurantEditor,menu:restaurantEditor.menu.filter((_,j)=>j!==i)})}>×</button></div>)}
+            {restaurantEditor.menu.length === 0 && <p className="no-menu-yet">No dishes added yet. Add your first menu item above.</p>}
+          </div>
+          <section className="category-photo-section" aria-label="Menu category photos">
+            <div className="category-photo-heading"><h3>Category photos</h3><p>Choose the photo customers see for each menu category.</p></div>
+            {restaurantMenuCategories.length > 0 ? (
+              <div className="category-photo-grid">
+                {restaurantMenuCategories.map((category,index) => {
+                  const image = restaurantEditor.categoryImages?.[category];
+                  const fallbackImage = restaurantEditor.menu.find(item => item.category?.trim() === category && item.image)?.image;
+                  const inputId = `category-photo-${index}`;
+                  return (
+                    <article className="category-photo-card" key={category}>
+                      <div className="category-photo-preview">
+                        {image || fallbackImage ? <img src={image || fallbackImage} alt={`${category} category`}/> : <span>＋</span>}
+                      </div>
+                      <div className="category-photo-details">
+                        <b>{category}</b>
+                        <input id={inputId} className="hidden-file-input" type="file" accept="image/jpeg,image/png,image/webp" disabled={Boolean(categoryImageUploading)} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void uploadCategoryImage(category,file,"restaurant");}}/>
+                        <div className="category-photo-actions">
+                          <label htmlFor={inputId} className={`secondary-button ${categoryImageUploading ? "disabled" : ""}`}>{categoryImageUploading === category ? "Uploading…" : image ? "Change photo" : "Upload photo"}</label>
+                          {image && <button type="button" className="category-photo-reset" disabled={Boolean(categoryImageUploading)} onClick={()=>removeCategoryImage(category)}>Use automatic image</button>}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : <p className="category-photo-empty">Add a dish with a category to set category photos.</p>}
+          </section>
+          {restaurantFormError && <div className="admin-error" role="alert" style={{marginTop:12}}>{restaurantFormError}</div>}
+          <div className="modal-actions"><button type="button" className="secondary-button" disabled={Boolean(categoryImageUploading)} onClick={() => setRestaurantEditor(null)}>Cancel</button><button className="admin-primary" disabled={busy || Boolean(categoryImageUploading)}>{busy ? "Saving…" : categoryImageUploading ? "Uploading photo…" : "Save restaurant"}</button></div>
+        </form>
+      </div>
+    )}
 
     {couponEditor && <div className="admin-modal-backdrop" onMouseDown={e=>e.target===e.currentTarget&&setCouponEditor(false)}><form className="admin-modal coupon-modal" onSubmit={saveCoupon}><div className="modal-heading"><div><span className="admin-eyebrow">CUSTOMER PROMOTION</span><h2>Create an offer</h2><p>Set a clear discount and minimum order.</p></div><button type="button" className="modal-close" onClick={()=>setCouponEditor(false)}>×</button></div><div className="coupon-form-grid"><Field label="Coupon code"><input required value={couponDraft.code} onChange={e=>setCouponDraft({...couponDraft,code:e.target.value.toUpperCase()})} placeholder="WEEKEND20"/></Field><Field label="Offer title"><input required value={couponDraft.title} onChange={e=>setCouponDraft({...couponDraft,title:e.target.value})} placeholder="Weekend treat"/></Field><Field label="Discount (%)"><input type="number" min="0" max="100" value={couponDraft.discountPercent || 0} onChange={e=>setCouponDraft({...couponDraft,discountPercent:Number(e.target.value),freeDelivery:false})}/></Field><Field label="Maximum discount (₹)"><input type="number" min="0" value={couponDraft.maxDiscount || 0} onChange={e=>setCouponDraft({...couponDraft,maxDiscount:Number(e.target.value)})}/></Field><Field label="Minimum order (₹)"><input type="number" min="0" value={couponDraft.minOrder || 0} onChange={e=>setCouponDraft({...couponDraft,minOrder:Number(e.target.value)})}/></Field><label className="check-field"><input type="checkbox" checked={Boolean(couponDraft.freeDelivery)} onChange={e=>setCouponDraft({...couponDraft,freeDelivery:e.target.checked,discountPercent:e.target.checked?0:10})}/> Free delivery offer</label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={()=>setCouponEditor(false)}>Cancel</button><button className="admin-primary">Publish offer</button></div></form></div>}
 
@@ -341,4 +548,43 @@ function PanelTitle({title,hint}:{title:string;hint:string}){return <div classNa
 function SearchBox({value,onChange,placeholder}:{value:string;onChange:(v:string)=>void;placeholder:string}){return <label className="admin-search"><span>⌕</span><input value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder}/></label>}
 function Field({label,children}:{label:string;children:ReactNode}){return <label className="admin-field"><span>{label}</span>{children}</label>}
 function Empty({title,detail}:{title:string;detail:string}){return <div className="admin-empty"><span>⌕</span><b>{title}</b><p>{detail}</p></div>}
-function OrderTable({orders,onStatus,compact=false}:{orders:Order[];onStatus:(o:Order,s:string)=>void;compact?:boolean}){return <div className="data-table-wrap"><table className="data-table"><thead><tr><th>ORDER</th><th>RESTAURANT</th><th>PLACED</th><th>COD TOTAL / PAYOUT</th><th>STATUS</th>{!compact&&<th>UPDATE</th>}</tr></thead><tbody>{orders.map((o,i)=><tr key={o.id}><td><b className="order-id">#{o.id?.slice(-7).toUpperCase() || `MC${10021+i}`}</b><small className="cell-sub">{o.items?.length || 0} items · {o.customer?.name||"Customer"}</small></td><td>{o.restaurantName || "My Canteen"}</td><td>{o.createdAt?new Date(o.createdAt).toLocaleString("en-IN",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Today"}</td><td><b>₹{Number(o.total||0).toLocaleString("en-IN")}</b><small className="cell-sub">Vendor payout ₹{Number(o.settlementAmount??o.subtotal??o.total??0).toLocaleString("en-IN")} · COD</small></td><td><span className={`order-status ${String(o.status).toLowerCase().replaceAll(" ","-")}`}><i/>{o.status}</span></td>{!compact&&<td><select className="status-select" value={o.status} onChange={e=>onStatus(o,e.target.value)}>{statusOptions.map(s=><option key={s}>{s}</option>)}</select></td>}</tr>)}</tbody></table>{orders.length===0&&<Empty title="No orders yet" detail="New orders will appear here as customers check out."/>}</div>}
+function OrderTable({orders,onStatus,compact=false}:{orders:Order[];onStatus:(o:Order,s:string)=>void;compact?:boolean}){
+  const [selectedOrder,setSelectedOrder]=useState<Order|null>(null);
+  return <>
+    <div className="data-table-wrap"><table className="data-table"><thead><tr><th>ORDER</th><th>RESTAURANT</th><th>PLACED</th><th>COD TOTAL / PAYOUT</th><th>STATUS</th>{!compact&&<th>UPDATE</th>}</tr></thead><tbody>{orders.map((o,i)=><tr key={o.id}><td><button type="button" className={orderDetailsStyles.orderDetailsTrigger} onClick={()=>setSelectedOrder(o)} aria-label={`View details and delivery address for order ${o.id}`}><b className="order-id">#{o.id?.slice(-7).toUpperCase() || `MC${10021+i}`}</b><small className="cell-sub">{o.items?.length || 0} items · {o.customer?.name||"Customer"}</small><small className={orderDetailsStyles.viewOrderDetails}>View order details →</small></button></td><td>{o.restaurantName || "My Canteen"}</td><td>{o.createdAt?new Date(o.createdAt).toLocaleString("en-IN",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Today"}</td><td><b>₹{Number(o.total||0).toLocaleString("en-IN")}</b><small className="cell-sub">Vendor payout ₹{Number(o.settlementAmount??o.subtotal??o.total??0).toLocaleString("en-IN")} · COD</small></td><td><span className={`order-status ${String(o.status).toLowerCase().replaceAll(" ","-")}`}><i/>{o.status}</span></td>{!compact&&<td><select className="status-select" value={o.status} onChange={e=>onStatus(o,e.target.value)}>{statusOptions.map(s=><option key={s}>{s}</option>)}</select></td>}</tr>)}</tbody></table>{orders.length===0&&<Empty title="No orders yet" detail="New orders will appear here as customers check out."/>}</div>
+    {selectedOrder&&<OrderDetailsDialog order={selectedOrder} onClose={()=>setSelectedOrder(null)}/>}
+  </>;
+}
+
+function OrderDetailsDialog({order,onClose}:{order:Order;onClose:()=>void}){
+  const addressParts=[order.address?.label,order.address?.line1,order.address?.city,order.address?.pincode].filter(Boolean);
+  const addressText=addressParts.join(", ");
+  const hasCoordinates=[order.address?.latitude,order.address?.longitude].every(value=>value!==undefined&&value!==null&&value!==""&&Number.isFinite(Number(value)));
+  const mapQuery=hasCoordinates?`${order.address?.latitude},${order.address?.longitude}`:addressText;
+  const itemCount=order.items.reduce((total,item)=>total+Number(item.quantity||1),0);
+  return <div className="admin-modal-backdrop" onMouseDown={event=>event.target===event.currentTarget&&onClose()}>
+    <section className={`admin-modal ${orderDetailsStyles.dialog}`} role="dialog" aria-modal="true" aria-labelledby="order-details-title">
+      <div className="modal-heading"><div><span className="admin-eyebrow">ORDER DETAILS · {itemCount} ITEMS</span><h2 id="order-details-title">#{order.id.slice(-7).toUpperCase()}</h2><p>{order.restaurantName} · {order.createdAt?new Date(order.createdAt).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"}):"Order time unavailable"}</p></div><button type="button" className="modal-close" onClick={onClose} aria-label="Close order details">×</button></div>
+      <div className={orderDetailsStyles.addressCard}>
+        <div className={orderDetailsStyles.cardHeading}><span className={orderDetailsStyles.addressIcon}>⌖</span><div><b>Deliver this order to</b><small>Customer delivery address</small></div></div>
+        <p className={orderDetailsStyles.addressText}>{addressText||"Delivery address was not included with this order."}</p>
+        {order.customer?.name&&<p className={orderDetailsStyles.customerName}>{order.customer.name}</p>}
+        {order.customer?.phone&&<a className={orderDetailsStyles.phoneLink} href={`tel:${order.customer.phone}`}>Call customer · {order.customer.phone}</a>}
+        {mapQuery&&<a className={orderDetailsStyles.mapLink} href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`} target="_blank" rel="noopener noreferrer">Open delivery location in Maps <span>↗</span></a>}
+      </div>
+      <div className={orderDetailsStyles.infoGrid}>
+        <div className={orderDetailsStyles.infoCard}><small>ORDER STATUS</small><b>{order.status}</b></div>
+        <div className={orderDetailsStyles.infoCard}><small>PAYMENT</small><b>{order.paymentMethod||"COD"} · {order.paymentStatus||"Pending"}</b></div>
+      </div>
+      <div className={orderDetailsStyles.sectionHeading}><b>Items in this order</b><span>{itemCount} items</span></div>
+      <div className={orderDetailsStyles.itemList}>{order.items.map((item,index)=><div className={orderDetailsStyles.itemRow} key={`${item.id||item.name}-${index}`}><div><b>{item.name}</b><small>₹{Number(item.price).toLocaleString("en-IN")} × {Number(item.quantity||1)}</small></div><strong>₹{(Number(item.price)*Number(item.quantity||1)).toLocaleString("en-IN")}</strong></div>)}</div>
+      <div className={orderDetailsStyles.bill}>
+        {order.subtotal!==undefined&&<p><span>Food subtotal</span><b>₹{Number(order.subtotal).toLocaleString("en-IN")}</b></p>}
+        {order.taxAmount!==undefined&&<p><span>Tax</span><b>₹{Number(order.taxAmount).toLocaleString("en-IN")}</b></p>}
+        {order.platformFee!==undefined&&<p><span>Platform fee</span><b>₹{Number(order.platformFee).toLocaleString("en-IN")}</b></p>}
+        {order.deliveryFee!==undefined&&<p><span>Delivery</span><b>{Number(order.deliveryFee)===0?"FREE":`₹${Number(order.deliveryFee).toLocaleString("en-IN")}`}</b></p>}
+        <div className={orderDetailsStyles.total}><span>COD total</span><strong>₹{Number(order.total||0).toLocaleString("en-IN")}</strong></div>
+      </div>
+    </section>
+  </div>;
+}

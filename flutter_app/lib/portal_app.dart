@@ -1,5 +1,5 @@
 ﻿import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
 const apiBase = 'http://localhost:3000/api';
@@ -74,10 +74,11 @@ class _PortalLoginState extends State<PortalLogin> {
         ),
       );
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('$error')));
+      }
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -345,10 +346,12 @@ class _AdminDashboardState extends State<AdminDashboard> {
         Uri.parse('$apiBase/restaurants'),
       );
       if (statResponse.statusCode < 400) stats = jsonDecode(statResponse.body);
-      if (orderResponse.statusCode < 400)
+      if (orderResponse.statusCode < 400) {
         orders = jsonDecode(orderResponse.body);
-      if (restaurantResponse.statusCode < 400)
+      }
+      if (restaurantResponse.statusCode < 400) {
         restaurants = jsonDecode(restaurantResponse.body);
+      }
     } catch (_) {}
     if (mounted) setState(() => loading = false);
   }
@@ -542,7 +545,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
     if (items.isEmpty) return const Center(child: Text('No recent orders'));
     return ListView.separated(
       itemCount: items.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (_, index) {
         final order = items[index];
         return ListTile(
@@ -845,7 +848,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
   Widget buildBody() {
     if (selected == 1) return buildOrders();
     if (selected == 2) return buildMenu();
-    if (selected == 3)
+    if (selected == 3) {
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -862,7 +865,8 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
           ),
         ],
       );
-    if (selected == 4)
+    }
+    if (selected == 4) {
       return ListView(
         padding: const EdgeInsets.all(24),
         children: [
@@ -896,6 +900,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
           ),
         ],
       );
+    }
 
     return ListView(
       padding: const EdgeInsets.all(24),

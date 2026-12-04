@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const restaurants = require('./seed');
 const { User, Restaurant, Order } = require('./models');
+const { coordinates, normalizeDeliverySettings, deliveryError } = require('./delivery');
 
 const app = express();
 app.use(cors()); app.use(express.json({ limit: '5mb' })); app.use(morgan('dev'));
@@ -44,6 +45,7 @@ app.post('/api/checkout/orders',async(req,res)=>{
       const restaurant=dbReady?await Restaurant.findOne({id:group.restaurantId}).lean():restaurants.find(r=>r.id===group.restaurantId);
       if(!restaurant)return res.status(404).json({message:'A restaurant in your cart is no longer available'});
       if(restaurant.isOpen===false)return res.status(409).json({message:`${restaurant.name} is not accepting orders right now`});
+      const rangeError=deliveryError(restaurant,address);if(rangeError)return res.status(rangeError.status).json({message:rangeError.message});
       const items=[];
       for(const requested of group.items||[]){
         const menuItem=(restaurant.menu||[]).find(item=>item.id===requested.id);
@@ -73,7 +75,7 @@ app.post('/api/checkout/orders',async(req,res)=>{
       const deliveryFee=coupon?.freeDelivery||subtotal>=freeAbove?0:Number(platformSettings.deliveryFee)||0;
       const commissionRate=Number(platformSettings.commission)||0;
       const commissionAmount=Math.round(subtotal*commissionRate/100);
-      const order={id:`order_${Date.now()}_${Math.random().toString(36).slice(2,7)}`,userId:accountId||`guest:${String(customer.phone)}`,customer:{name:String(customer.name).trim(),phone:String(customer.phone).trim(),email:String(customer.email||'').trim()},restaurantId:restaurant.id,restaurantName:restaurant.name,items,address:{label:address.label||'Delivery',line1:String(address.line1).trim(),city:String(address.city).trim(),pincode:String(address.pincode||'').trim()},subtotal,taxRate,taxAmount,platformFee,deliveryFee,couponCode:coupon?String(couponCode).trim().toUpperCase():'',couponDiscount:discount,total:subtotal+taxAmount+platformFee+deliveryFee-discount,commissionRate,commissionAmount,settlementAmount:subtotal-commissionAmount,paymentMethod:'COD',paymentStatus:'Pending',status:'Confirmed',createdAt:new Date().toISOString()};
+      const order={id:`order_${Date.now()}_${Math.random().toString(36).slice(2,7)}`,userId:accountId||`guest:${String(customer.phone)}`,customer:{name:String(customer.name).trim(),phone:String(customer.phone).trim(),email:String(customer.email||'').trim()},restaurantId:restaurant.id,restaurantName:restaurant.name,items,address:{label:address.label||'Delivery',line1:String(address.line1).trim(),city:String(address.city).trim(),pincode:String(address.pincode||'').trim(),...(coordinates(address)||{})},subtotal,taxRate,taxAmount,platformFee,deliveryFee,couponCode:coupon?String(couponCode).trim().toUpperCase():'',couponDiscount:discount,total:subtotal+taxAmount+platformFee+deliveryFee-discount,commissionRate,commissionAmount,settlementAmount:subtotal-commissionAmount,paymentMethod:'COD',paymentStatus:'Pending',status:'Confirmed',createdAt:new Date().toISOString()};
       if(dbReady){const saved=await Order.create(order);created.push(saved.toObject());}
       else{memoryOrders.unshift(order);created.push(order);}
     }
@@ -114,7 +116,7 @@ app.get('/api/restaurants/:id', async(req,res)=>{
   if(!r) return res.status(404).json({message:'Restaurant not found'});
   res.json(r);
 });
-app.post('/api/orders', auth, async(req,res)=>{ const {restaurantId,restaurantName,items,address}=req.body; if(!items?.length)return res.status(400).json({message:'Cart is empty'}); const subtotal=items.reduce((sum,i)=>sum+Number(i.price)*Number(i.quantity||1),0); const deliveryFee=subtotal>=299?0:29; const order={id:`order_${Date.now()}`,userId:req.user.id,restaurantId,restaurantName,items,address,subtotal,deliveryFee,total:subtotal+deliveryFee,status:'Confirmed',createdAt:new Date().toISOString()}; if(dbReady){const saved=await Order.create(order);return res.status(201).json(saved);} memoryOrders.unshift(order);saveDemoStore(); res.status(201).json(order); });
+app.post('/api/orders', auth, async(req,res)=>{ const {restaurantId,restaurantName,items,address}=req.body; if(!items?.length)return res.status(400).json({message:'Cart is empty'}); const restaurant=dbReady?await Restaurant.findOne({id:restaurantId}).lean():restaurants.find(r=>r.id===restaurantId);if(!restaurant)return res.status(404).json({message:'Restaurant not found'});const rangeError=deliveryError(restaurant,address);if(rangeError)return res.status(rangeError.status).json({message:rangeError.message}); const subtotal=items.reduce((sum,i)=>sum+Number(i.price)*Number(i.quantity||1),0); const deliveryFee=subtotal>=299?0:29; const order={id:`order_${Date.now()}`,userId:req.user.id,restaurantId,restaurantName,items,address,subtotal,deliveryFee,total:subtotal+deliveryFee,status:'Confirmed',createdAt:new Date().toISOString()}; if(dbReady){const saved=await Order.create(order);return res.status(201).json(saved);} memoryOrders.unshift(order);saveDemoStore(); res.status(201).json(order); });
 app.get('/api/orders', auth, async(req,res)=>{const user=dbReady?await User.findById(req.user.id):users.find(u=>u.id===req.user.id);if(user)await attachGuestOrdersToAccount(user);if(dbReady){const list=await Order.find({userId:req.user.id}).sort({createdAt:-1}).lean();return res.json(list);}res.json(memoryOrders.filter(o=>o.userId===req.user.id));});
 app.get('/api/orders/:id', auth, async(req,res)=>{ const order=dbReady?await Order.findOne({id:req.params.id,userId:req.user.id}).lean():memoryOrders.find(o=>o.id===req.params.id&&o.userId===req.user.id); if(!order)return res.status(404).json({message:'Order not found'}); res.json(order); });
 
@@ -172,7 +174,7 @@ app.post('/api/payment/create-order',auth,(req,res)=>res.json({id:`pay_${Date.no
 app.post('/api/payment/verify',auth,(req,res)=>res.json({success:true,paymentId:req.body.paymentId||`pay_${Date.now()}`,status:'paid'}));
 
 app.post('/api/orders/:id/cancel',auth,(req,res)=>{const order=memoryOrders.find(o=>o.id===req.params.id&&o.userId===req.user.id);if(order){if(['Delivered','Cancelled'].includes(order.status))return res.status(400).json({message:'Order cannot be cancelled'});order.status='Cancelled';saveDemoStore();return res.json(order);}return res.status(404).json({message:'Order not found'});});
-app.post('/api/orders/:id/reorder',auth,(req,res)=>{const old=memoryOrders.find(o=>o.id===req.params.id&&o.userId===req.user.id);if(!old)return res.status(404).json({message:'Order not found'});const subtotal=old.items.reduce((s,i)=>s+Number(i.price)*Number(i.quantity||1),0);const order={id:`order_${Date.now()}`,userId:req.user.id,restaurantId:old.restaurantId,restaurantName:old.restaurantName,items:old.items,address:old.address,subtotal,deliveryFee:subtotal>=299?0:29,total:subtotal+(subtotal>=299?0:29),status:'Confirmed',createdAt:new Date().toISOString()};memoryOrders.unshift(order);saveDemoStore();res.status(201).json(order);});
+app.post('/api/orders/:id/reorder',auth,async(req,res)=>{const old=memoryOrders.find(o=>o.id===req.params.id&&o.userId===req.user.id);if(!old)return res.status(404).json({message:'Order not found'});const restaurant=dbReady?await Restaurant.findOne({id:old.restaurantId}).lean():restaurants.find(r=>r.id===old.restaurantId);if(!restaurant)return res.status(404).json({message:'Restaurant not found'});const rangeError=deliveryError(restaurant,old.address);if(rangeError)return res.status(rangeError.status).json({message:rangeError.message});const subtotal=old.items.reduce((s,i)=>s+Number(i.price)*Number(i.quantity||1),0);const order={id:`order_${Date.now()}`,userId:req.user.id,restaurantId:old.restaurantId,restaurantName:old.restaurantName,items:old.items,address:old.address,subtotal,deliveryFee:subtotal>=299?0:29,total:subtotal+(subtotal>=299?0:29),status:'Confirmed',createdAt:new Date().toISOString()};memoryOrders.unshift(order);saveDemoStore();res.status(201).json(order);});
 app.post('/api/orders/:id/review',auth,(req,res)=>{const {rating,comment}=req.body;if(!rating||rating<1||rating>5)return res.status(400).json({message:'Rating must be between 1 and 5'});const review={id:`rev_${Date.now()}`,orderId:req.params.id,userId:req.user.id,rating:Number(rating),comment:comment||'',createdAt:new Date().toISOString()};reviews.push(review);saveDemoStore();res.status(201).json(review);});
 app.get('/api/orders/:id/tracking',auth,(req,res)=>{const steps=['Confirmed','Preparing','Out for delivery','Delivered'];const order=memoryOrders.find(o=>o.id===req.params.id&&o.userId===req.user.id);if(!order)return res.status(404).json({message:'Order not found'});const current=order.status==='Cancelled'?0:Math.max(0,steps.indexOf(order.status));res.json({status:order.status,steps:steps.map((step,index)=>({step,status:index<=current?'completed':index===current+1?'current':'pending',eta:index===0?'Immediately':index===1?'20-25 min':index===2?'10-15 min':'Delivered'}))});});
 
@@ -237,10 +239,12 @@ app.patch('/api/restaurants/:id/menu', portalAuth, adminOnly, async(req,res)=>{
 });
 app.post('/api/admin/restaurants', portalAuth, adminOnly, async(req,res)=>{
   const payload={...req.body,id:req.body.id||`r${Date.now()}`,menu:req.body.menu||[],categories:menuCategories(req.body.menu||[]),rating:req.body.rating||4.5,deliveryTime:req.body.deliveryTime||'25-30 min',costForTwo:req.body.costForTwo||400,offer:req.body.offer||'',distance:req.body.distance||'2 km'};
+  const settings=normalizeDeliverySettings(payload);if(!settings)return res.status(400).json({message:'Provide a valid latitude, longitude and positive delivery radius together'});Object.assign(payload,settings);
   if(dbReady){const created=await Restaurant.create(payload);return res.status(201).json(created);}restaurants.unshift(payload);saveDemoStore();res.status(201).json(payload);
 });
 app.put('/api/admin/restaurants/:id', portalAuth, adminOnly, async(req,res)=>{
   const payload={...req.body};if(Array.isArray(payload.menu))payload.categories=menuCategories(payload.menu);
+  if(['latitude','longitude','deliveryRadiusKm'].some(key=>Object.hasOwn(payload,key))){const current=dbReady?await Restaurant.findOne({id:req.params.id}).lean():restaurants.find(r=>r.id===req.params.id);if(!current)return res.status(404).json({message:'Restaurant not found'});const settings=normalizeDeliverySettings({...current,...payload});if(!settings)return res.status(400).json({message:'Provide a valid latitude, longitude and positive delivery radius together'});Object.assign(payload,settings);}
   if(dbReady){const updated=await Restaurant.findOneAndUpdate({id:req.params.id},payload,{new:true}).lean();if(!updated)return res.status(404).json({message:'Restaurant not found'});return res.json(updated);}
   const index=restaurants.findIndex(r=>r.id===req.params.id);if(index<0)return res.status(404).json({message:'Restaurant not found'});restaurants[index]={...restaurants[index],...payload};saveDemoStore();res.json(restaurants[index]);
 });
@@ -275,8 +279,23 @@ app.get('/api/admin/settings', portalAuth, adminOnly, (_,res)=>res.json(platform
 app.patch('/api/admin/settings', portalAuth, adminOnly, (req,res)=>{platformSettings={...platformSettings,...req.body};saveDemoStore();res.json({success:true,...platformSettings});});
 
 app.get('/api/provider/orders', portalAuth, async(req,res)=>{const restaurantId=req.user.role==='provider'?req.user.restaurantId:req.query.restaurantId;const filter=restaurantId?{restaurantId}:{};const list=dbReady?await Order.find(filter).sort({createdAt:-1}).lean():memoryOrders.filter(o=>!restaurantId||o.restaurantId===restaurantId);res.json(list);});
-app.get('/api/provider/menu/:restaurantId', portalAuth, async(req,res)=>{if(req.user.role==='provider'&&req.user.restaurantId!==req.params.restaurantId)return res.status(403).json({message:'This restaurant is not assigned to your account'});if(dbReady){const restaurant=await Restaurant.findOne({id:req.params.restaurantId}).lean();return res.json(restaurant?.menu||[]);}const restaurant=restaurants.find(r=>r.id===req.params.restaurantId);res.json(restaurant?.menu||[]);});
-app.put('/api/provider/menu/:restaurantId', portalAuth, async(req,res)=>{if(req.user.role==='provider'&&req.user.restaurantId!==req.params.restaurantId)return res.status(403).json({message:'This restaurant is not assigned to your account'});const menu=req.body.menu||[];const categories=menuCategories(menu);if(dbReady){const restaurant=await Restaurant.findOneAndUpdate({id:req.params.restaurantId},{menu,categories},{new:true}).lean();if(!restaurant)return res.status(404).json({message:'Restaurant not found'});return res.json(menu);}const restaurant=restaurants.find(r=>r.id===req.params.restaurantId);if(!restaurant)return res.status(404).json({message:'Restaurant not found'});restaurant.menu=menu;restaurant.categories=categories;saveDemoStore();res.json(menu);});
+app.get('/api/provider/menu/:restaurantId', portalAuth, async(req,res)=>{
+  if(req.user.role==='provider'&&req.user.restaurantId!==req.params.restaurantId)return res.status(403).json({message:'This restaurant is not assigned to your account'});
+  if(dbReady){const restaurant=await Restaurant.findOne({id:req.params.restaurantId}).lean();if(!restaurant)return res.status(404).json({message:'Restaurant not found'});return res.json({menu:restaurant.menu||[],categoryImages:restaurant.categoryImages||{}});}
+  const restaurant=restaurants.find(r=>r.id===req.params.restaurantId);if(!restaurant)return res.status(404).json({message:'Restaurant not found'});
+  res.json({menu:restaurant.menu||[],categoryImages:restaurant.categoryImages||{}});
+});
+app.put('/api/provider/menu/:restaurantId', portalAuth, async(req,res)=>{
+  if(req.user.role==='provider'&&req.user.restaurantId!==req.params.restaurantId)return res.status(403).json({message:'This restaurant is not assigned to your account'});
+  const menu=req.body.menu||[];
+  const categories=menuCategories(menu);
+  const categoryImages=req.body.categoryImages;
+  if(categoryImages!==undefined&&(!categoryImages||typeof categoryImages!=='object'||Array.isArray(categoryImages)||Object.values(categoryImages).some(image=>typeof image!=='string'||!image)))return res.status(400).json({message:'Category photos must be a map of category names to image URLs'});
+  const update={menu,categories,...(categoryImages===undefined?{}:{categoryImages})};
+  if(dbReady){const restaurant=await Restaurant.findOneAndUpdate({id:req.params.restaurantId},update,{new:true}).lean();if(!restaurant)return res.status(404).json({message:'Restaurant not found'});return res.json(restaurant);}
+  const restaurant=restaurants.find(r=>r.id===req.params.restaurantId);if(!restaurant)return res.status(404).json({message:'Restaurant not found'});
+  restaurant.menu=menu;restaurant.categories=categories;if(categoryImages!==undefined)restaurant.categoryImages=categoryImages;saveDemoStore();res.json(restaurant);
+});
 app.patch('/api/provider/orders/:id/status', portalAuth, async(req,res)=>{const status=req.body.status;if(!status)return res.status(400).json({message:'Status required'});const filter={id:req.params.id,...(req.user.role==='provider'?{restaurantId:req.user.restaurantId}:{})};if(dbReady){const order=await Order.findOneAndUpdate(filter,{status},{new:true}).lean();if(!order)return res.status(404).json({message:'Order not found'});return res.json(order);}const order=memoryOrders.find(o=>o.id===req.params.id&&(req.user.role!=='provider'||o.restaurantId===req.user.restaurantId));if(!order)return res.status(404).json({message:'Order not found'});order.status=status;saveDemoStore();res.json(order);});
 
 app.listen(PORT,()=>console.log(`My Canteen API running on http://localhost:${PORT}`));

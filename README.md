@@ -84,6 +84,12 @@ Restaurant partner demo: `provider@ziyka.com` / `provider123`
 
 The portal includes restaurant creation and editing, dish-level menu management, store availability, order status updates, customer account controls, promotions/coupons, and marketplace settings.
 
+## Production deployment configuration
+
+The customer website and partner/admin portal read their API base URL from `NEXT_PUBLIC_API_URL` at build time. For a same-origin API proxy, set it to `/api`; for a separate API host, set it to the full API URL, such as `https://api.example.com/api`. When unset, production uses `/api` and local development uses `http://localhost:3000/api`.
+
+Configure the backend with the host-provided `PORT`, a persistent MongoDB `MONGO_URI`, and a unique, strong `JWT_SECRET`. Do not deploy with the development secret or rely on demo data for production.
+
 ## Flutter mobile app
 
 ```powershell
